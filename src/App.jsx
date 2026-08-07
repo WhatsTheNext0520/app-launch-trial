@@ -84,12 +84,15 @@ function fileToSmallJpeg(file, maxDim = 1000, quality = 0.6) {
   });
 }
 
-function suggestPrice(v, size, P) {
+function suggestPrice(v, size, P, specialty = []) {
   const hrs = Number(v.hours) || 0;
   const wd = v.workDone || [];
   const has = (x) => wd.includes(x);
   let total = 0;
   const parts = [];
+  for (const s of specialty) {
+    if (has(s.name)) { const val = Number(s.price) || 0; total += val; parts.push(s.name + " $" + val); }
+  }
   if (has("Wash") || has("Light Prep")) {
     const val = size > 0 ? tier(size, P.wash1, P.wash2, P.wash3, P.wash4) : P.wash1;
     total += val; parts.push("Wash/Light Prep $" + val);
@@ -108,14 +111,14 @@ function suggestPrice(v, size, P) {
 }
 
 // Price a multi-tank visit: each tankWork entry { tankId, workDone, hours } priced by its tank's size, summed.
-function suggestMultiPrice(tankWorks, tanks, P) {
+function suggestMultiPrice(tankWorks, tanks, P, specialty = []) {
   let total = 0;
   const lines = [];
   for (const tw of (tankWorks || [])) {
     const tank = (tanks || []).find((t) => t.id === tw.tankId);
     if (!tank) continue;
     if (!(tw.workDone || []).length) continue;
-    const { total: subtotal, parts } = suggestPrice({ workDone: tw.workDone, hours: tw.hours }, Number(tank.tankSize) || 0, P);
+    const { total: subtotal, parts } = suggestPrice({ workDone: tw.workDone, hours: tw.hours }, Number(tank.tankSize) || 0, P, specialty);
     total += subtotal;
     lines.push({ tankId: tank.id, label: tank.label || "Tank", subtotal, parts });
   }
@@ -232,6 +235,52 @@ const Toggle = ({ value, onChange, options }) => (
     ))}
   </div>
 );
+// Picks work-done items via a dropdown (standard job types + admin-defined specialty items),
+// showing what's chosen as removable chips underneath.
+function WorkPicker({ value, onChange, specialty = [] }) {
+  const chosen = value || [];
+  const [pick, setPick] = useState("");
+  const availableStandard = WORK_OPTIONS.filter((w) => !chosen.includes(w));
+  const availableSpecialty = specialty.filter((s) => !chosen.includes(s.name));
+  const add = (w) => { if (w && !chosen.includes(w)) onChange([...chosen, w]); };
+  const remove = (w) => onChange(chosen.filter((x) => x !== w));
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <select value={pick} onChange={(e) => setPick(e.target.value)} style={{
+          flex: 1, background: C.char, color: C.parch, border: `1px solid ${C.line}`, borderRadius: 8,
+          padding: "9px 10px", fontSize: 15, fontFamily: font.body,
+        }}>
+          <option value="">Pick a job…</option>
+          {availableStandard.length > 0 && (
+            <optgroup label="Standard">
+              {availableStandard.map((w) => <option key={w} value={w}>{w}</option>)}
+            </optgroup>
+          )}
+          {availableSpecialty.length > 0 && (
+            <optgroup label="Specialty">
+              {availableSpecialty.map((s) => <option key={s.id} value={s.name}>{s.name} — {money(Number(s.price) || 0)}</option>)}
+            </optgroup>
+          )}
+        </select>
+        <Btn kind="dark" style={{ padding: "9px 12px", fontSize: 13 }} disabled={!pick} onClick={() => { add(pick); setPick(""); }}>Add</Btn>
+      </div>
+      {chosen.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+          {chosen.map((w) => (
+            <span key={w} style={{
+              display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 12px", borderRadius: 999,
+              fontWeight: 700, fontSize: 13.5, fontFamily: font.body, background: C.ember, color: "#201406", border: `1px solid ${C.ember}`,
+            }}>
+              {w}
+              <button onClick={() => remove(w)} style={{ background: "none", border: "none", color: "#201406", cursor: "pointer", fontWeight: 900, fontSize: 15, lineHeight: 1, padding: 0 }}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 function Section({ title, open, onToggle, children, badge }) {
   return (
     <div style={{ border: `1px solid ${C.line}`, borderRadius: 10, overflow: "hidden" }}>
@@ -481,7 +530,7 @@ const EMPTY_VISIT = {
   extras: [], materials: "",
 };
 
-function VisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [], inventory = [] }) {
+function VisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [], inventory = [], specialty = [] }) {
   const [v, setV] = useState(() => ({ ...EMPTY_VISIT, date: todayLocal(), ...(initial || {}) }));
   const [open, setOpen] = useState({ cond: false, cpep: initial?.cpep === "Yes", extras: (initial?.extras || []).length > 0 });
   const [auto, setAuto] = useState(!initial);
@@ -503,10 +552,9 @@ function VisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [], in
     finally { setPhotoBusy(false); }
   };
   const removePhoto = (idx) => setV((p) => ({ ...p, photos: (p.photos || []).filter((_, i) => i !== idx) }));
-  const toggleWork = (w) => setV((p) => ({ ...p, workDone: p.workDone.includes(w) ? p.workDone.filter((x) => x !== w) : [...p.workDone, w] }));
   const flip = (k) => setOpen((p) => ({ ...p, [k]: !p[k] }));
   const size = Number(site.tankSize) || 0;
-  const sug = suggestPrice(v, size, prices);
+  const sug = suggestPrice(v, size, prices, specialty);
   const extrasBill = billableExtras(v);
   const autoTotal = sug.total + extrasBill;
   const needsHours = (v.workDone || []).includes("Heavy Prep") || (((v.workDone || []).includes("Paint Kem Bond") || (v.workDone || []).includes("Paint Enamel")) && size > 2500);
@@ -525,18 +573,7 @@ function VisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [], in
         ]}</Row2>
         <div>
           <Label>Work done this visit</Label>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {WORK_OPTIONS.map((w) => {
-              const on = (v.workDone || []).includes(w);
-              return (
-                <button key={w} onClick={() => toggleWork(w)} style={{
-                  padding: "9px 13px", borderRadius: 999, fontWeight: 700, fontSize: 13.5, fontFamily: font.body, cursor: "pointer",
-                  background: on ? C.ember : C.char, color: on ? "#201406" : C.parchDim,
-                  border: `1px solid ${on ? C.ember : C.line}`,
-                }}>{on ? "✓ " : ""}{w}</button>
-              );
-            })}
-          </div>
+          <WorkPicker value={v.workDone} onChange={(next) => set("workDone", next)} specialty={specialty} />
         </div>
       </Card>
 
@@ -643,7 +680,7 @@ function VisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [], in
 }
 
 // Visit form for multi-tank sites: pick tanks worked, each with its own work + price.
-function MultiVisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [], inventory = [] }) {
+function MultiVisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [], inventory = [], specialty = [] }) {
   const tanks = site.tanks || [];
   const [v, setV] = useState(() => ({
     date: todayLocal(), workers: "Both", notes: "", whatUsed: "", paid: false, invoice: "", photos: [], miles: "",
@@ -664,10 +701,8 @@ function MultiVisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [
     const on = (p.tankWorks || []).some((tw) => tw.tankId === tankId);
     return { ...p, tankWorks: on ? p.tankWorks.filter((tw) => tw.tankId !== tankId) : [...(p.tankWorks || []), { tankId, workDone: [], hours: "" }] };
   });
-  const toggleTankWork = (tankId, w) => setV((p) => ({
-    ...p, tankWorks: p.tankWorks.map((tw) => tw.tankId === tankId
-      ? { ...tw, workDone: tw.workDone.includes(w) ? tw.workDone.filter((x) => x !== w) : [...tw.workDone, w] }
-      : tw),
+  const setTankWorkDone = (tankId, next) => setV((p) => ({
+    ...p, tankWorks: p.tankWorks.map((tw) => tw.tankId === tankId ? { ...tw, workDone: next } : tw),
   }));
   const setTankHours = (tankId, hrs) => setV((p) => ({ ...p, tankWorks: p.tankWorks.map((tw) => tw.tankId === tankId ? { ...tw, hours: hrs } : tw) }));
 
@@ -686,7 +721,7 @@ function MultiVisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [
   };
   const removePhoto = (idx) => setV((p) => ({ ...p, photos: (p.photos || []).filter((_, i) => i !== idx) }));
 
-  const sug = suggestMultiPrice(v.tankWorks, tanks, prices);
+  const sug = suggestMultiPrice(v.tankWorks, tanks, prices, specialty);
   const extrasBill = billableExtras(v);
   const autoTotal = sug.total + extrasBill;
   useEffect(() => {
@@ -723,17 +758,7 @@ function MultiVisitForm({ site, initial, onSave, onCancel, prices, savedJobs = [
             </button>
             {on && tw && (
               <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10, background: C.bark }}>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  {WORK_OPTIONS.map((w) => {
-                    const wOn = (tw.workDone || []).includes(w);
-                    return (
-                      <button key={w} onClick={() => toggleTankWork(tank.id, w)} style={{
-                        padding: "8px 12px", borderRadius: 999, fontWeight: 700, fontSize: 13, fontFamily: font.body, cursor: "pointer",
-                        background: wOn ? C.ember : C.char, color: wOn ? "#201406" : C.parchDim, border: `1px solid ${wOn ? C.ember : C.line}`,
-                      }}>{wOn ? "✓ " : ""}{w}</button>
-                    );
-                  })}
-                </div>
+                <WorkPicker value={tw.workDone} onChange={(next) => setTankWorkDone(tank.id, next)} specialty={specialty} />
                 {tankNeedsHours(tw, tank) && (
                   <div><Label>Hours (hourly work on this tank)</Label><Input inputMode="decimal" placeholder="2" value={tw.hours} onChange={(e) => setTankHours(tank.id, e.target.value)} /></div>
                 )}
@@ -1011,7 +1036,7 @@ function InvoiceDoc({ inv }) {
 
 // ---------- migration from the old flat-jobs shape ----------
 function migrate(parsed) {
-  const base = { sites: [], nextSiteId: 1, nextVisitId: 1, settings: DEFAULT_SETTINGS, reports: [], nextReportId: 1, schedule: [], nextScheduleId: 1, inventory: [], nextInvId: 1, savedJobs: [], nextSavedJobId: 1, oddInvoices: [], nextOddId: 1, ...(parsed || {}) };
+  const base = { sites: [], nextSiteId: 1, nextVisitId: 1, settings: DEFAULT_SETTINGS, reports: [], nextReportId: 1, schedule: [], nextScheduleId: 1, inventory: [], nextInvId: 1, savedJobs: [], nextSavedJobId: 1, specialtyWork: [], nextSpecialtyId: 1, oddInvoices: [], nextOddId: 1, ...(parsed || {}) };
   base.settings = { ...DEFAULT_SETTINGS, ...base.settings, prices: { ...DEFAULT_PRICES, ...(base.settings?.prices || {}) } };
   if (!parsed?.sites && Array.isArray(parsed?.jobs) && parsed.jobs.length) {
     let sid = 1, vid = 1;
@@ -1035,8 +1060,8 @@ function migrate(parsed) {
     base.nextSiteId = sid; base.nextVisitId = vid;
   }
   if (!Array.isArray(base.sites)) base.sites = [];
-  for (const k of ["inventory", "savedJobs", "oddInvoices"]) if (!Array.isArray(base[k])) base[k] = [];
-  for (const k of ["nextInvId", "nextSavedJobId", "nextOddId"]) if (!base[k]) base[k] = 1;
+  for (const k of ["inventory", "savedJobs", "specialtyWork", "oddInvoices"]) if (!Array.isArray(base[k])) base[k] = [];
+  for (const k of ["nextInvId", "nextSavedJobId", "nextSpecialtyId", "nextOddId"]) if (!base[k]) base[k] = 1;
   if (!base.invoiceLines || typeof base.invoiceLines !== "object" || Array.isArray(base.invoiceLines)) base.invoiceLines = {};
   if (!Array.isArray(base.schedule)) base.schedule = [];
   if (!base.nextScheduleId) base.nextScheduleId = 1;
@@ -1076,6 +1101,9 @@ function MainApp({ user, onLogout, authState, authApi }) {
   const [jobAdding, setJobAdding] = useState(false);
   const [jobForm, setJobForm] = useState({ name: "", price: "" });
   const [jobEditId, setJobEditId] = useState(null);
+  const [specAdding, setSpecAdding] = useState(false);
+  const [specForm, setSpecForm] = useState({ name: "", price: "" });
+  const [specEditId, setSpecEditId] = useState(null);
   const [makingOdd, setMakingOdd] = useState(false);
   const [oddForm, setOddForm] = useState({ number: "", customer: "", address: "", lines: [{ desc: "", amount: "" }] });
   const [addLineFor, setAddLineFor] = useState(null);
@@ -1261,12 +1289,16 @@ function MainApp({ user, onLogout, authState, authApi }) {
   // ----- inventory -----
   const inventory = data?.inventory || [];
   const savedJobs = data?.savedJobs || [];
+  const specialtyWork = data?.specialtyWork || [];
   const addInvItem = (item) => upd((d) => { d.inventory.push({ ...item, id: d.nextInvId }); d.nextInvId++; return d; });
   const updInvItem = (id, patch) => upd((d) => { const it = d.inventory.find((x) => x.id === id); if (it) Object.assign(it, patch); return d; });
   const deleteInvItem = (id) => upd((d) => { d.inventory = d.inventory.filter((x) => x.id !== id); return d; });
   const addSavedJob = (job) => upd((d) => { d.savedJobs.push({ ...job, id: d.nextSavedJobId }); d.nextSavedJobId++; return d; });
   const updSavedJob = (id, patch) => upd((d) => { const j = d.savedJobs.find((x) => x.id === id); if (j) Object.assign(j, patch); return d; });
   const deleteSavedJob = (id) => upd((d) => { d.savedJobs = d.savedJobs.filter((x) => x.id !== id); return d; });
+  const addSpecialtyWork = (job) => upd((d) => { d.specialtyWork.push({ ...job, id: d.nextSpecialtyId }); d.nextSpecialtyId++; return d; });
+  const updSpecialtyWork = (id, patch) => upd((d) => { const j = d.specialtyWork.find((x) => x.id === id); if (j) Object.assign(j, patch); return d; });
+  const deleteSpecialtyWork = (id) => upd((d) => { d.specialtyWork = d.specialtyWork.filter((x) => x.id !== id); return d; });
   // ----- odd-job invoices + custom lines on normal invoices -----
   const addOddInvoice = (form) => upd((d) => {
     const lines = (form.lines || []).filter((l) => l.desc || l.amount).map((l) => ({ desc: l.desc || "Item", amount: Number(l.amount) || 0 }));
@@ -1447,8 +1479,8 @@ function MainApp({ user, onLogout, authState, authApi }) {
     const sp = splitVisit(v, s);
     return editingVisit === v.id ? (
       siteDetail.multiTank
-        ? <MultiVisitForm key={v.id} site={siteDetail} initial={v} onSave={saveVisit} onCancel={() => setEditingVisit(null)} prices={P} savedJobs={savedJobs} inventory={inventory} />
-        : <VisitForm key={v.id} site={siteDetail} initial={v} onSave={saveVisit} onCancel={() => setEditingVisit(null)} prices={P} savedJobs={savedJobs} inventory={inventory} />
+        ? <MultiVisitForm key={v.id} site={siteDetail} initial={v} onSave={saveVisit} onCancel={() => setEditingVisit(null)} prices={P} savedJobs={savedJobs} inventory={inventory} specialty={specialtyWork} />
+        : <VisitForm key={v.id} site={siteDetail} initial={v} onSave={saveVisit} onCancel={() => setEditingVisit(null)} prices={P} savedJobs={savedJobs} inventory={inventory} specialty={specialtyWork} />
     ) : (
       <Card key={v.id}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
@@ -1716,8 +1748,8 @@ function MainApp({ user, onLogout, authState, authApi }) {
             </Card>
             {addingVisit ? (
               siteDetail.multiTank
-                ? <MultiVisitForm site={siteDetail} onSave={addVisit} onCancel={() => setAddingVisit(false)} prices={P} savedJobs={savedJobs} inventory={inventory} />
-                : <VisitForm site={siteDetail} onSave={addVisit} onCancel={() => setAddingVisit(false)} prices={P} savedJobs={savedJobs} inventory={inventory} />
+                ? <MultiVisitForm site={siteDetail} onSave={addVisit} onCancel={() => setAddingVisit(false)} prices={P} savedJobs={savedJobs} inventory={inventory} specialty={specialtyWork} />
+                : <VisitForm site={siteDetail} onSave={addVisit} onCancel={() => setAddingVisit(false)} prices={P} savedJobs={savedJobs} inventory={inventory} specialty={specialtyWork} />
             ) : (
               <Btn onClick={() => setAddingVisit(true)}>+ Log a visit</Btn>
             )}
@@ -2380,6 +2412,39 @@ function MainApp({ user, onLogout, authState, authApi }) {
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <span style={{ color: C.parchDim }}>$</span>
                   <Input inputMode="decimal" value={P[k]} onChange={(e) => { const val = parseFloat(e.target.value); if (!isNaN(val)) setPrice(k, val); }} style={{ width: 74, textAlign: "right" }} />
+                </div>
+              </div>
+            ))}
+          </Card>
+          <Card>
+            <div style={{ fontFamily: font.display, fontSize: 17, color: C.ember, marginBottom: 4 }}>Specialty work & pricing</div>
+            <div style={{ color: C.parchDim, fontSize: 12.5, marginBottom: 10 }}>One-off or unusual jobs with their own flat price. Add one here and it shows up as a pickable option in "Work done this visit" — its price is added to the auto total.</div>
+            {!specAdding && <Btn kind="dark" onClick={() => { setSpecForm({ name: "", price: "" }); setSpecEditId(null); setSpecAdding(true); }}>+ Add specialty work</Btn>}
+            {specAdding && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 10 }}>
+                <Row2>{[
+                  <><Label>Job name</Label><Input placeholder="Tank relocation" value={specForm.name} onChange={(e) => setSpecForm((p) => ({ ...p, name: e.target.value }))} /></>,
+                  <><Label>Price ($)</Label><Input inputMode="decimal" placeholder="0.00" value={specForm.price} onChange={(e) => setSpecForm((p) => ({ ...p, price: e.target.value }))} /></>,
+                ]}</Row2>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <Btn style={{ flex: 1 }} disabled={!specForm.name.trim()} onClick={() => {
+                    if (specEditId != null) updSpecialtyWork(specEditId, specForm); else addSpecialtyWork(specForm);
+                    setSpecAdding(false); setSpecEditId(null);
+                  }}>{specEditId != null ? "Save" : "Add"}</Btn>
+                  <Btn kind="ghost" onClick={() => { setSpecAdding(false); setSpecEditId(null); }}>Cancel</Btn>
+                </div>
+              </div>
+            )}
+            {specialtyWork.length === 0 && !specAdding && (
+              <div style={{ color: C.parchDim, fontSize: 13, marginTop: 10 }}>No specialty work yet.</div>
+            )}
+            {specialtyWork.map((j) => (
+              <div key={j.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderTop: `1px dashed ${C.line}` }}>
+                <div style={{ fontWeight: 800, color: C.parch, fontSize: 14 }}>{j.name}</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span style={{ fontFamily: font.display, fontSize: 15, color: C.ember }}>{money(Number(j.price) || 0)}</span>
+                  <Btn kind="ghost" style={{ padding: "6px 10px", fontSize: 12 }} onClick={() => { setSpecForm({ name: j.name, price: String(j.price ?? "") }); setSpecEditId(j.id); setSpecAdding(true); }}>Edit</Btn>
+                  <ConfirmBtn label="Delete" confirmLabel="Tap again" style={{ padding: "6px 10px", fontSize: 12, color: C.red, borderColor: C.red }} onConfirm={() => deleteSpecialtyWork(j.id)} />
                 </div>
               </div>
             ))}
