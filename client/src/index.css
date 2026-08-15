@@ -1,0 +1,16 @@
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: #1E1710;
+  color: #F0E7D2;
+  font-family: 'Barlow', -apple-system, 'Segoe UI', sans-serif;
+}
+a { color: inherit; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #42331F; border-radius: 6px; }
+
+.react-grid-item.react-grid-placeholder {
+  background: #E07B1F !important;
+  opacity: 0.25 !important;
+  border-radius: 10px;
+}

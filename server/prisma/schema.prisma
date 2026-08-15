@@ -1,0 +1,156 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                 String      @id @default(cuid())
+  username           String      @unique
+  passwordHash       String
+  role               String      @default("user") // "admin" | "user"
+  permissions        Json        // { clients, calendar, invoices, inventory, reports, payroll }
+  approved           Boolean     @default(false)
+  mustChangePassword Boolean     @default(false)
+  failedAttempts     Int         @default(0)
+  lockedUntil        DateTime?
+  createdAt          DateTime    @default(now())
+  dashboards         Dashboard[]
+}
+
+model Worker {
+  id         String   @id @default(cuid())
+  name       String
+  active     Boolean  @default(true)
+  hourlyRate Float    @default(0)
+  createdAt  DateTime @default(now())
+}
+
+model PayrollSettings {
+  id       Int   @id @default(1)
+  bothRate Float @default(0.3)
+  soloRate Float @default(0.6)
+  mgmtRate Float @default(0.1)
+}
+
+model Client {
+  id        String   @id @default(cuid())
+  name      String
+  address   String?
+  phone     String?
+  notes     String?
+  createdAt DateTime @default(now())
+
+  assets            Asset[]
+  jobs              Job[]
+  recurringServices RecurringService[]
+  invoices          Invoice[]
+}
+
+model Asset {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  label     String
+  kind      String?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  jobs              Job[]
+  recurringServices RecurringService[]
+}
+
+model ServiceType {
+  id                    String   @id @default(cuid())
+  name                  String
+  pricingMode           String   @default("flat") // "flat" | "tiered" | "hourly"
+  unitPrice             Float    @default(0)
+  tierRule              Json?    // [{ maxSize, price }, ...] smallest-first, last row = catch-all
+  isRenewable           Boolean  @default(false)
+  defaultIntervalMonths Int?
+  createdAt             DateTime @default(now())
+
+  recurringServices RecurringService[]
+}
+
+model RecurringService {
+  id                String      @id @default(cuid())
+  clientId          String
+  client            Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  assetId           String?
+  asset             Asset?      @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  serviceTypeId     String
+  serviceType       ServiceType @relation(fields: [serviceTypeId], references: [id], onDelete: Cascade)
+  intervalMonths    Int
+  lastCompletedDate DateTime?
+  nextDueDate       DateTime?
+  createdAt         DateTime    @default(now())
+}
+
+model Job {
+  id             String   @id @default(cuid())
+  clientId       String
+  client         Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  assetId        String?
+  asset          Asset?   @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  date           DateTime
+  workerIds      Json     // [workerId, ...]
+  serviceTypeIds Json     // [serviceTypeId, ...]
+  hours          Float    @default(0)
+  price          Float    @default(0)
+  paid           Boolean  @default(false)
+  invoiceNumber  String?
+  notes          String?
+  extras         Json     // [{ desc, amount, qty }]
+  payBreakdown   Json     // snapshot of splitPay()/hourlyPay() at time of logging, so later rate changes don't rewrite history
+  createdAt      DateTime @default(now())
+}
+
+model InventoryItem {
+  id        String   @id @default(cuid())
+  name      String
+  qty       Float    @default(0)
+  price     Float    @default(0)
+  lowAt     Float    @default(0)
+  category  String?
+  createdAt DateTime @default(now())
+}
+
+model Invoice {
+  id        String   @id @default(cuid())
+  number    String   @unique
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  status    String   @default("open") // "open" | "paid"
+  lines     Json     // [{ jobId?, desc, amount, date }]
+  createdAt DateTime @default(now())
+}
+
+model Dashboard {
+  id          String   @id @default(cuid())
+  name        String
+  ownerUserId String?
+  owner       User?    @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  widgets Widget[]
+}
+
+model Widget {
+  id          String    @id @default(cuid())
+  dashboardId String
+  dashboard   Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  type        String    // "stat" | "chart" | "list"
+  title       String
+  metricKey   String
+  config      Json      // { range, groupBy, chartType, ... }
+  x           Int       @default(0)
+  y           Int       @default(0)
+  w           Int       @default(4)
+  h           Int       @default(3)
+  order       Int       @default(0)
+}
